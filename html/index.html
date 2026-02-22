@@ -1,0 +1,860 @@
+<!doctype html>
+<html lang="en">
+<!-- PushAlert -->
+<script type="text/javascript">
+    (function(d, t) {
+            var g = d.createElement(t),
+            s = d.getElementsByTagName(t)[0];
+            g.src = "https://cdn.pushalert.co/integrate_e654a5640bca67ea64ff753829bb8fbd.js";
+            s.parentNode.insertBefore(g, s);
+    }(document, "script"));
+</script>
+<!-- End PushAlert -->
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dog Detector</title>
+  <style>
+    :root {
+      --primary-color: #007bff;
+      --background-color: #f8f9fa;
+      --card-bg: #ffffff;
+      --text-color: #212529;
+      --font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--font-family);
+      background-color: var(--background-color);
+      color: var(--text-color);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 40px 20px;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 15px;
+      font-size: 2.5rem;
+      font-weight: 600;
+      color: var(--primary-color);
+      margin-bottom: 30px;
+    }
+
+    .card {
+      background-color: var(--card-bg);
+      padding: 30px 40px;
+      border-radius: 12px;
+      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.08);
+      width: 100%;
+      max-width: 600px;
+      box-sizing: border-box;
+    }
+
+    .content-container {
+      display: flex;
+      flex-direction: column;
+      gap: 40px;
+      width: 100%;
+      max-width: 1400px;
+      align-items: center;
+    }
+
+    .info-row {
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 20px;
+      font-size: 1.2rem;
+    }
+
+    .info-label {
+      font-weight: 600;
+    }
+
+    .image-container {
+      position: relative;
+      margin-top: 25px;
+      width: 100%;
+    }
+
+    .image-container img {
+      width: 100%;
+      height: auto;
+      border-radius: 8px;
+      border: 1px solid #ccc;
+      display: block;
+    }
+
+    .timestamp-overlay {
+      position: absolute;
+      bottom: 12px;
+      right: 12px;
+      background-color: rgba(0, 0, 0, 0.6);
+      color: #ffffff;
+      padding: 6px 10px;
+      font-size: 0.9rem;
+      border-radius: 5px;
+      font-family: monospace;
+    }
+
+    .dog-indicator {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      background-color: rgba(0, 0, 0, 0.6);
+      color: white;
+      padding: 6px 10px;
+      border-radius: 5px;
+      font-family: monospace;
+      font-size: 0.9rem;
+      font-weight: bold;
+    }
+
+    .dog-indicator.dog-detected {
+      background-color: rgba(40, 167, 69, 0.8);
+    }
+
+    .dog-indicator.no-dog {
+      background-color: rgba(220, 53, 69, 0.8);
+    }
+
+    .carousel {
+      margin-top: 0;
+      width: 100%;
+      max-width: 700px;
+      background-color: var(--card-bg);
+      padding: 25px;
+      border-radius: 12px;
+      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.08);
+    }
+
+    .carousel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+
+    .carousel-title {
+      font-size: 1.8rem;
+      font-weight: bold;
+      margin: 0;
+    }
+
+    .toggle-button {
+      background-color: var(--primary-color);
+      color: white;
+      border: none;
+      padding: 8px 16px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.9rem;
+      transition: background-color 0.2s;
+    }
+
+    .toggle-button:hover {
+      background-color: #0056b3;
+    }
+
+    .carousel-content {
+      overflow: hidden;
+      transition: max-height 0.3s ease-in-out;
+    }
+
+    .carousel-content.collapsed {
+      max-height: 0;
+    }
+
+    .carousel-content.expanded {
+      max-height: 1000px;
+    }
+
+    .thumbnail-wrapper {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .thumbnails {
+      display: flex;
+      gap: 10px;
+      overflow-x: auto;
+      padding: 10px 0;
+      flex: 1;
+    }
+
+    .thumbnail {
+      width: 50px;
+      height: 50px;
+      object-fit: cover;
+      border-radius: 6px;
+      border: 2px solid transparent;
+      cursor: pointer;
+      transition: border-color 0.2s;
+    }
+
+    .thumbnail:hover {
+      border-color: var(--primary-color);
+    }
+
+    .thumbnail.selected {
+      border-color: var(--primary-color);
+      border-width: 3px;
+      box-shadow: 0 0 8px rgba(0, 123, 255, 0.5);
+    }
+
+    .history-image-container {
+      margin-top: 25px;
+      position: relative;
+      display: flex;
+      justify-content: center;
+      min-height: 200px;
+      overflow: hidden;
+      z-index: 1;
+      max-width: 600px;
+      margin-left: auto;
+      margin-right: auto;
+    }
+
+    .history-image-container img {
+      max-width: 100%;
+      height: auto;
+      border-radius: 8px;
+      border: 1px solid #ccc;
+    }
+
+    .history-timestamp {
+      position: absolute;
+      bottom: 12px;
+      right: 12px;
+      background-color: rgba(0, 0, 0, 0.6);
+      color: white;
+      padding: 6px 10px;
+      border-radius: 5px;
+      font-family: monospace;
+      font-size: 0.9rem;
+      max-width: calc(100% - 24px);
+      word-wrap: break-word;
+    }
+
+    .history-dog-indicator {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      background-color: rgba(0, 0, 0, 0.6);
+      color: white;
+      padding: 6px 10px;
+      border-radius: 5px;
+      font-family: monospace;
+      font-size: 0.9rem;
+      font-weight: bold;
+      max-width: calc(100% - 24px);
+      word-wrap: break-word;
+    }
+
+    .history-dog-indicator.dog-detected {
+      background-color: rgba(40, 167, 69, 0.8);
+    }
+
+    .history-dog-indicator.no-dog {
+      background-color: rgba(220, 53, 69, 0.8);
+    }
+
+    .live-view {
+      background-color: var(--card-bg);
+      padding: 30px 40px;
+      border-radius: 12px;
+      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.08);
+      text-align: center;
+    }
+
+    .live-view h3 {
+      font-size: 1.5rem;
+      color: var(--primary-color);
+      margin-bottom: 20px;
+    }
+
+    .live-view p {
+      font-size: 1.1rem;
+      color: var(--text-color);
+      margin-bottom: 15px;
+    }
+
+    .live-status {
+      display: inline-block;
+      padding: 8px 16px;
+      background-color: #28a745;
+      color: white;
+      border-radius: 20px;
+      font-weight: bold;
+      font-size: 0.9rem;
+    }
+
+    .timeout-message {
+      margin: 20px 0;
+      padding: 15px;
+      background-color: #fff3cd;
+      border: 1px solid #ffeaa7;
+      border-radius: 8px;
+      color: #856404;
+    }
+
+    .timeout-content {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 500;
+    }
+
+    .timeout-icon {
+      font-size: 1.2rem;
+    }
+
+    .zoom-overlay {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 10;
+      display: none;
+    }
+
+    .zoom-magnifier {
+      position: absolute;
+      width: 200px;
+      height: 200px;
+      border: 2px solid #007bff;
+      border-radius: 50%;
+      background-color: white;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+      overflow: hidden;
+      pointer-events: none;
+      z-index: 11;
+    }
+
+    .zoom-magnifier img {
+      position: absolute;
+      border: none;
+      border-radius: 0;
+      max-width: none;
+      max-height: none;
+    }
+
+    .zoom-rectangle {
+      position: absolute;
+      width: 40px;
+      height: 40px;
+      border: 2px solid #007bff;
+      background-color: rgba(0, 123, 255, 0.1);
+      pointer-events: none;
+      z-index: 12;
+      display: none;
+    }
+
+    .play-pause-button {
+      background-color: var(--primary-color);
+      color: white;
+      border: none;
+      padding: 10px 20px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 1rem;
+      margin-top: 15px;
+      transition: background-color 0.2s;
+    }
+
+    .play-pause-button:hover {
+      background-color: #0056b3;
+    }
+  </style>
+  <script type="text/javascript">
+    let last_motion_detected;
+
+    function isoDateToMinutesFromNow(isoDate) {
+      // Support format: YYYYMMDDTHHMMSS (e.g., 20250623T164851)
+      let date;
+      if (/^\d{8}T\d{6}$/.test(isoDate)) {
+        // Parse custom format as UTC
+        const year = isoDate.slice(0, 4);
+        const month = isoDate.slice(4, 6);
+        const day = isoDate.slice(6, 8);
+        const hour = isoDate.slice(9, 11);
+        const minute = isoDate.slice(11, 13);
+        const second = isoDate.slice(13, 15);
+        date = new Date(`${year}-${month}-${day}T${hour}:${minute}:${second}Z`);
+      } else {
+        date = new Date(isoDate);
+      }
+      const now = new Date();
+      const diffInMs = now - date;
+      return Math.round(diffInMs / (1000 * 60));
+    }
+
+    // Store loaded results for use in history viewer
+    let loadedResults = [];
+    
+    // Live view timeout management
+    let liveViewTimeout = null;
+    let liveViewStartTime = null;
+    const LIVE_VIEW_TIMEOUT = 60 * 1000; // 60 seconds in milliseconds
+    let isLiveViewPaused = false;
+
+    async function updateScreen() {
+      try {
+        const response = await fetch('/dogdetector/data/results.json', {cache: 'no-store'});
+        if (!response.ok) throw new Error('Failed to load results.json');
+        const data = await response.json();
+        loadedResults = data;
+        // Assume data is an array of detection results, most recent first
+        const latest = data[0];
+        if (!latest) return;
+        const minutesAgo = isoDateToMinutesFromNow(latest.last_motion_detected);
+        document.getElementById('last_motion_detected').innerText = minutesAgo;
+        document.getElementById('last_seen').innerText = minutesAgo;
+        document.getElementById('image_timestamp').innerText = `${minutesAgo} minutes ago`;
+        document.getElementById('image').src = latest.image_path;
+        
+        // Update dog indicator
+        const dogIndicator = document.getElementById('dog_indicator');
+        dogIndicator.textContent = latest.contains_dog ? '🐕 DOG DETECTED' : '❌ NO DOG';
+        dogIndicator.className = 'dog-indicator ' + (latest.contains_dog ? 'dog-detected' : 'no-dog');
+        
+        // Also update history viewer
+        loadHistoryViewer();
+      } catch (err) {
+        console.error('Error updating screen:', err);
+      }
+    }
+
+    function scrollThumbnails(direction) {
+      const container = document.getElementById('thumbnails');
+      const scrollAmount = 120;
+      container.scrollBy({
+        left: direction * scrollAmount,
+        behavior: 'smooth'
+      });
+    }
+
+    // Start live view timeout
+    function startLiveViewTimeout() {
+      clearLiveViewTimeout();
+      liveViewStartTime = Date.now();
+      liveViewTimeout = setTimeout(() => {
+        showTimeoutMessage();
+        pauseLiveView();
+      }, LIVE_VIEW_TIMEOUT);
+    }
+
+    // Clear live view timeout
+    function clearLiveViewTimeout() {
+      if (liveViewTimeout) {
+        clearTimeout(liveViewTimeout);
+        liveViewTimeout = null;
+      }
+      liveViewStartTime = null;
+    }
+
+    // Show timeout message
+    function showTimeoutMessage() {
+      const liveView = document.querySelector('.live-view');
+      const timeoutDiv = document.createElement('div');
+      timeoutDiv.className = 'timeout-message';
+      timeoutDiv.innerHTML = `
+        <div class="timeout-content">
+          <span class="timeout-icon">⏰</span>
+          <span>Live view timed out after 60 seconds. Video paused.</span>
+        </div>
+      `;
+      
+      // Remove any existing timeout message
+      const existingTimeout = liveView.querySelector('.timeout-message');
+      if (existingTimeout) {
+        existingTimeout.remove();
+      }
+      
+      liveView.appendChild(timeoutDiv);
+      
+      // Remove the message after 3 seconds
+    }
+
+    // Pause live view
+    function pauseLiveView() {
+      const stream = document.getElementById('stream');
+      const playPauseButton = document.getElementById('play_pause_button');
+      
+      stream.src = "";
+      isLiveViewPaused = true;
+      playPauseButton.textContent = '▶️ Play';
+      playPauseButton.onclick = playLiveView;
+      clearLiveViewTimeout();
+    }
+
+    // Play live view
+    function playLiveView() {
+      const stream = document.getElementById('stream');
+      const playPauseButton = document.getElementById('play_pause_button');
+      // Remove timeout message if present
+      const liveView = document.querySelector('.live-view');
+      const existingTimeout = liveView.querySelector('.timeout-message');
+      if (existingTimeout) existingTimeout.remove();
+      
+      stream.src = "/dogdetector/stream_proxy/";
+      isLiveViewPaused = false;
+      playPauseButton.textContent = '⏸️ Pause';
+      playPauseButton.onclick = pauseLiveView;
+      startLiveViewTimeout();
+    }
+
+    // Switch to history view
+    function switchToHistoryView() {
+      const button = document.querySelector('.toggle-button');
+      const liveView = document.querySelector('.live-view');
+      const historicalView = document.querySelector('.historical-view');
+      const title = document.querySelector('.carousel-title');
+      const stream = document.getElementById('stream');
+      // Remove timeout message if present
+      const existingTimeout = liveView.querySelector('.timeout-message');
+      if (existingTimeout) existingTimeout.remove();
+      
+      button.textContent = 'Switch To Live';
+      title.textContent = '🕐 History View';
+      if (liveView) liveView.style.display = 'none';
+      if (historicalView) historicalView.style.display = 'block';
+      stream.src = "";
+      clearLiveViewTimeout();
+    }
+
+    function loadHistoryViewer() {
+      const thumbnailsContainer = document.getElementById('thumbnails');
+      thumbnailsContainer.innerHTML = '';
+
+      const historyImage = document.getElementById('history_image');
+      const historyTimestamp = document.getElementById('history_timestamp');
+      const historyDogIndicator = document.getElementById('history_dog_indicator');
+
+      // Get the last selected image from localStorage
+      const lastSelectedImage = localStorage.getItem('lastSelectedHistoryImage');
+      let foundSelectedImage = false;
+
+      function updateDogIndicator(containsDog) {
+        historyDogIndicator.textContent = containsDog ? '🐕 DOG DETECTED' : '❌ NO DOG';
+        historyDogIndicator.className = 'history-dog-indicator ' + (containsDog ? 'dog-detected' : 'no-dog');
+      }
+
+      (loadedResults || []).forEach(entry => {
+        const thumb = document.createElement('img');
+        thumb.src = entry.thumbnail || entry.image_path;
+        thumb.alt = "Thumbnail";
+        thumb.className = "thumbnail";
+        // Parse timestamp as UTC if in custom format
+        let thumbDate;
+        if (/^\d{8}T\d{6}$/.test(entry.last_motion_detected)) {
+          const year = entry.last_motion_detected.slice(0, 4);
+          const month = entry.last_motion_detected.slice(4, 6);
+          const day = entry.last_motion_detected.slice(6, 8);
+          const hour = entry.last_motion_detected.slice(9, 11);
+          const minute = entry.last_motion_detected.slice(11, 13);
+          const second = entry.last_motion_detected.slice(13, 15);
+          thumbDate = new Date(`${year}-${month}-${day}T${hour}:${minute}:${second}Z`);
+        } else {
+          thumbDate = new Date(entry.last_motion_detected);
+        }
+        thumb.title = thumbDate.toLocaleString();
+        thumb.onclick = () => {
+          // Remove selected class from all thumbnails
+          document.querySelectorAll('.thumbnail').forEach(t => t.classList.remove('selected'));
+          // Add selected class to clicked thumbnail
+          thumb.classList.add('selected');
+          
+          historyImage.src = entry.image_path;
+          historyTimestamp.innerText = thumbDate.toLocaleString();
+          updateDogIndicator(entry.contains_dog);
+          // Save the selected image to localStorage
+          localStorage.setItem('lastSelectedHistoryImage', entry.image_path);
+        };
+        thumbnailsContainer.appendChild(thumb);
+
+        // Check if this is the last selected image
+        if (entry.image_path === lastSelectedImage) {
+          historyImage.src = entry.image_path;
+          historyTimestamp.innerText = thumbDate.toLocaleString();
+          updateDogIndicator(entry.contains_dog);
+          foundSelectedImage = true;
+          // Add selected class to this thumbnail
+          thumb.classList.add('selected');
+        }
+      });
+
+      // If no previously selected image was found, default to the first one
+      if (!foundSelectedImage && loadedResults && loadedResults.length > 0) {
+        let firstDate;
+        if (/^\d{8}T\d{6}$/.test(loadedResults[0].last_motion_detected)) {
+          const year = loadedResults[0].last_motion_detected.slice(0, 4);
+          const month = loadedResults[0].last_motion_detected.slice(4, 6);
+          const day = loadedResults[0].last_motion_detected.slice(6, 8);
+          const hour = loadedResults[0].last_motion_detected.slice(9, 11);
+          const minute = loadedResults[0].last_motion_detected.slice(11, 13);
+          const second = loadedResults[0].last_motion_detected.slice(13, 15);
+          firstDate = new Date(`${year}-${month}-${day}T${hour}:${minute}:${second}Z`);
+        } else {
+          firstDate = new Date(loadedResults[0].last_motion_detected);
+        }
+        historyImage.src = loadedResults[0].image_path;
+        historyTimestamp.innerText = firstDate.toLocaleString();
+        updateDogIndicator(loadedResults[0].contains_dog);
+        // Save the default selection to localStorage
+        localStorage.setItem('lastSelectedHistoryImage', loadedResults[0].image_path);
+        // Add selected class to the first thumbnail
+        const firstThumb = thumbnailsContainer.querySelector('.thumbnail');
+        if (firstThumb) {
+          firstThumb.classList.add('selected');
+        }
+      }
+    }
+
+    function toggleHistorySection() {
+      const content = document.querySelector('.carousel-content');
+      const button = document.querySelector('.toggle-button');
+      const liveView = document.querySelector('.live-view');
+      const historicalView = document.querySelector('.historical-view');
+      const title = document.querySelector('.carousel-title');
+      const stream = document.getElementById('stream');
+      const playPauseButton = document.getElementById('play_pause_button');
+
+      if (button.textContent === 'Switch To Live') {
+        // Switch to Live view
+        button.textContent = 'Show History View';
+        title.textContent = '📹 Live View';
+        if (liveView) liveView.style.display = 'block';
+        if (historicalView) historicalView.style.display = 'none';
+        content.classList.remove('collapsed');
+        content.classList.add('expanded');
+        stream.src = "/dogdetector/stream_proxy/";
+        
+        // Set up play/pause button for live view
+        playPauseButton.textContent = '⏸️ Pause';
+        playPauseButton.onclick = pauseLiveView;
+        isLiveViewPaused = false;
+        
+        // Start the 15-second timeout
+        startLiveViewTimeout();
+      } else {
+        // Switch to Historical view
+        button.textContent = 'Switch To Live';
+        title.textContent = '🕐 History View';
+        if (liveView) liveView.style.display = 'none';
+        if (historicalView) historicalView.style.display = 'block';
+        content.classList.remove('collapsed');
+        content.classList.add('expanded');
+        stream.src = "";
+        
+        // Clear the timeout
+        clearLiveViewTimeout();
+      }
+    }
+
+    function initializeViews() {
+      const button = document.querySelector('.toggle-button');
+      const liveView = document.querySelector('.live-view');
+      const historicalView = document.querySelector('.historical-view');
+      const title = document.querySelector('.carousel-title');
+      
+      // Set default state: Historical View visible, Live View hidden
+      button.textContent = 'Switch To Live';
+      title.textContent = '🕐 History View';
+      if (liveView) liveView.style.display = 'none';
+      if (historicalView) historicalView.style.display = 'block';
+    }
+
+    function initializeZoom() {
+      const historyImage = document.getElementById('history_image');
+      const zoomOverlay = document.getElementById('zoom_overlay');
+      const zoomMagnifier = document.getElementById('zoom_magnifier');
+      const zoomImage = document.getElementById('zoom_image');
+      const zoomRectangle = document.getElementById('zoom_rectangle');
+      
+      const ZOOM_FACTOR = 3; // How much to zoom in
+      const MAGNIFIER_SIZE = 200; // Size of the magnifier
+      const RECTANGLE_SIZE = 40; // Size of the selection rectangle
+      
+      function updateZoomImage() {
+        zoomImage.src = historyImage.src;
+      }
+      
+      function showZoom(e) {
+        const rect = historyImage.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        
+        // Check if mouse is within the image bounds
+        if (x < 0 || x > rect.width || y < 0 || y > rect.height) {
+          hideZoom();
+          return;
+        }
+        
+        // Show zoom overlay
+        zoomOverlay.style.display = 'block';
+        
+        // Position the selection rectangle
+        const rectX = x - RECTANGLE_SIZE / 2;
+        const rectY = y - RECTANGLE_SIZE / 2;
+        zoomRectangle.style.left = rectX + 'px';
+        zoomRectangle.style.top = rectY + 'px';
+        zoomRectangle.style.display = 'block';
+        
+        // Get the image container bounds
+        const containerRect = historyImage.parentElement.getBoundingClientRect();
+        const containerWidth = containerRect.width;
+        const containerHeight = containerRect.height;
+        
+        // Calculate magnifier position relative to the image container
+        let magX, magY;
+        
+        // Always position to the right of the cursor
+        magX = x + 20;
+        
+        // If it would go outside the container, adjust to keep it visible
+        if (magX + MAGNIFIER_SIZE > containerWidth) {
+          magX = containerWidth - MAGNIFIER_SIZE - 10;
+        }
+        
+        // Vertical positioning - center on cursor, but keep within container
+        magY = y - MAGNIFIER_SIZE / 2;
+        if (magY < 10) {
+          magY = 10;
+        } else if (magY + MAGNIFIER_SIZE > containerHeight - 10) {
+          magY = containerHeight - MAGNIFIER_SIZE - 10;
+        }
+        
+        zoomMagnifier.style.left = magX + 'px';
+        zoomMagnifier.style.top = magY + 'px';
+        
+        // Calculate the zoomed image position
+        const imageRect = historyImage.getBoundingClientRect();
+        const imageX = (x / imageRect.width) * historyImage.naturalWidth;
+        const imageY = (y / imageRect.height) * historyImage.naturalHeight;
+        
+        // Position the zoomed image
+        const zoomX = (imageX * ZOOM_FACTOR) - (MAGNIFIER_SIZE / 2);
+        const zoomY = (imageY * ZOOM_FACTOR) - (MAGNIFIER_SIZE / 2);
+        
+        zoomImage.style.width = (historyImage.naturalWidth * ZOOM_FACTOR) + 'px';
+        zoomImage.style.height = (historyImage.naturalHeight * ZOOM_FACTOR) + 'px';
+        zoomImage.style.left = (-zoomX) + 'px';
+        zoomImage.style.top = (-zoomY) + 'px';
+      }
+      
+      function hideZoom() {
+        zoomOverlay.style.display = 'none';
+        zoomRectangle.style.display = 'none';
+      }
+      
+      function moveZoom(e) {
+        if (zoomOverlay.style.display === 'block') {
+          showZoom(e);
+        }
+      }
+      
+      // Add event listeners
+      historyImage.addEventListener('mouseenter', showZoom);
+      historyImage.addEventListener('mousemove', moveZoom);
+      historyImage.addEventListener('mouseleave', hideZoom);
+      
+      // Update zoom image when history image changes
+      const observer = new MutationObserver(updateZoomImage);
+      observer.observe(historyImage, { attributes: true, attributeFilter: ['src'] });
+      
+      // Initial setup
+      updateZoomImage();
+    }
+
+    setInterval(updateScreen, 5000);
+    window.onload = () => {
+      updateScreen();
+      initializeViews();
+      initializeZoom();
+    };
+    
+    // Clean up timeout when page is unloaded
+    window.addEventListener('beforeunload', () => {
+      clearLiveViewTimeout();
+    });
+  </script>
+</head>
+<body>
+  <div class="header">
+    <img src="dog.png" alt="Dog Icon" width="50" height="50" />
+    Dog Detector
+  </div>
+
+  <div class="content-container">
+  <div class="card">
+    <div class="info-row">
+      <div class="info-label">Last Motion Detected:</div>
+      <div><span id="last_motion_detected">—</span> minutes ago</div>
+    </div>
+    <div class="info-row">
+      <div class="info-label">Dog Last Seen:</div>
+      <div><span id="last_seen">—</span> minutes ago</div>
+    </div>
+
+    <div class="image-container">
+      <img id="image" src="" alt="Last Detection" />
+      <div class="timestamp-overlay" id="image_timestamp">—</div>
+      <div class="dog-indicator" id="dog_indicator">—</div>
+    </div>
+  </div>
+
+  <!-- History Viewer Section -->
+  <div class="carousel">
+      <div class="carousel-header">
+        <div class="carousel-title">🕐 History View</div>
+        <button class="toggle-button" onclick="toggleHistorySection()">Switch To Live</button>
+      </div>
+
+      <div class="carousel-content expanded">
+        <!-- Live View Section -->
+        <div class="live-view" style="display: none;">
+          <h3>📹 Live Camera Feed</h3>
+          <p>Currently monitoring for dog activity...</p>
+          <div class="live-status">LIVE</div>
+      
+          <figure>
+            <div id="stream-container" class="image-container hidden">
+                <img id="stream" src="" crossorigin>
+            </div>
+          </figure>
+          
+          <button id="play_pause_button" class="play-pause-button" onclick="pauseLiveView()">⏸️ Pause</button>
+        </div>
+
+        <!-- Historical View Section -->
+        <div class="historical-view">
+    <div class="thumbnail-wrapper">
+      <button onclick="scrollThumbnails(-1)">◀</button>
+      <div class="thumbnails" id="thumbnails"></div>
+      <button onclick="scrollThumbnails(1)">▶</button>
+    </div>
+
+    <div class="history-image-container">
+      <img id="history_image" src="" alt="Selected History Image" />
+      <div class="history-timestamp" id="history_timestamp">—</div>
+      <div class="history-dog-indicator" id="history_dog_indicator">—</div>
+      <div class="zoom-overlay" id="zoom_overlay">
+        <div class="zoom-magnifier" id="zoom_magnifier">
+          <img id="zoom_image" src="" alt="Zoomed Image" />
+        </div>
+        <div class="zoom-rectangle" id="zoom_rectangle"></div>
+      </div>
+    </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html> 

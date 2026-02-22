@@ -1,0 +1,543 @@
+#!/opt/dogdetector/pyenv/bin/python3
+
+import cv2
+import numpy as np
+from typing import List, Dict, Optional
+import os
+from datetime import datetime, timezone
+import time
+import requests
+from PIL import Image, ImageDraw, ImageFont
+from io import BytesIO
+import sys
+import json
+from transformers import AutoProcessor, AutoModelForObjectDetection, AutoModelForImageClassification, DetrImageProcessor, DetrForObjectDetection
+import torch
+import torchvision.transforms as T
+
+if not sys.warnoptions:
+    import warnings
+    warnings.simplefilter("ignore")
+
+motion_model_id = "facebook/detr-resnet-50"
+motion_processor = AutoProcessor.from_pretrained(motion_model_id, use_fast=True, revision="no_timm")
+motion_model = AutoModelForObjectDetection.from_pretrained(motion_model_id, revision="no_timm")
+
+# Record current time
+last_detection_time = datetime.now(timezone.utc).isoformat()
+
+# Output file to store results
+json_filename = "/opt/dogdetector/dog_detection_results.json"
+
+# Initialize or load previous results
+results = []
+
+# Load model and processor
+detector_processor = DetrImageProcessor.from_pretrained("facebook/detr-resnet-50")
+detector_model = DetrForObjectDetection.from_pretrained("facebook/detr-resnet-50")
+
+
+
+class MotionDetector:
+    """
+    A motion detector that compares consecutive frames to identify moving objects.
+    """
+    
+    def __init__(self, threshold: int = 30, min_area: int = 100, sensitivity: float = 0.1):
+        """
+        Initialize the motion detector.
+        
+        Args:
+            threshold: Pixel difference threshold (0-255)
+            min_area: Minimum area of motion to detect (in pixels)
+            sensitivity: Motion sensitivity multiplier (0-1)
+        """
+        self.threshold = threshold
+        self.min_area = min_area
+        self.sensitivity = sensitivity
+        self.previous_frame = None
+        self.is_initialized = False
+        
+    def initialize(self, frame: np.ndarray) -> None:
+        """
+        Initialize the detector with a reference frame.
+        
+        Args:
+            frame: The initial reference frame (grayscale)
+        """
+        if len(frame.shape) == 3:
+            frame = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        self.previous_frame = frame.copy()
+        self.is_initialized = True
+        
+    def detect_motion(self, current_frame: np.ndarray) -> Dict:
+        """
+        Detect motion by comparing current frame with previous frame.
+        
+        Args:
+            current_frame: Current frame to analyze
+            
+        Returns:
+            Dictionary containing motion detection results
+        """
+        if not self.is_initialized:
+            self.initialize(current_frame)
+            return {
+                'motion': False,
+                'confidence': 0.0,
+                'regions': [],
+                'total_motion_pixels': 0,
+                'frame_width': current_frame.shape[1],
+                'frame_height': current_frame.shape[0]
+            }
+        
+        # Convert to grayscale if needed
+        if len(current_frame.shape) == 3:
+            current_gray = cv2.cvtColor(current_frame, cv2.COLOR_BGR2GRAY)
+        else:
+            current_gray = current_frame.copy()
+            
+        # Calculate frame difference
+        assert self.previous_frame is not None
+        frame_diff = cv2.absdiff(self.previous_frame, current_gray)
+        
+        # Apply threshold to create motion mask
+        _, motion_mask = cv2.threshold(frame_diff, self.threshold, 255, cv2.THRESH_BINARY)
+        
+        # Find contours (connected regions)
+        contours, _ = cv2.findContours(motion_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        
+        # Filter contours by minimum area
+        significant_regions = []
+        total_motion_pixels = 0
+        
+        for contour in contours:
+            area = cv2.contourArea(contour)
+            if area >= self.min_area:
+                # Get bounding rectangle
+                x, y, w, h = cv2.boundingRect(contour)
+                
+                # Calculate center point
+                center_x = x + w // 2
+                center_y = y + h // 2
+                
+                region = {
+                    'area': int(area),
+                    'bounding_box': {
+                        'x': x,
+                        'y': y,
+                        'width': w,
+                        'height': h
+                    },
+                    'center': {
+                        'x': center_x,
+                        'y': center_y
+                    },
+                    'contour': contour
+                }
+                
+                significant_regions.append(region)
+                total_motion_pixels += area
+        
+        # Calculate motion confidence
+        total_pixels = current_gray.shape[0] * current_gray.shape[1]
+        confidence = min(1.0, (total_motion_pixels / total_pixels) / self.sensitivity)
+        
+        # Update previous frame
+        self.previous_frame = current_gray.copy()
+        
+        return {
+            'motion': len(significant_regions) > 0,
+            'confidence': confidence,
+            'regions': significant_regions,
+            'total_motion_pixels': int(total_motion_pixels),
+            'frame_width': current_gray.shape[1],
+            'frame_height': current_gray.shape[0],
+            'motion_mask': motion_mask
+        }
+    
+    def reset(self) -> None:
+        """Reset the detector (clear previous frame)."""
+        self.previous_frame = None
+        self.is_initialized = False
+        
+    def update_parameters(self, threshold: Optional[int] = None, 
+                         min_area: Optional[int] = None, 
+                         sensitivity: Optional[float] = None) -> None:
+        """
+        Update detection parameters.
+        
+        Args:
+            threshold: New threshold value
+            min_area: New minimum area value
+            sensitivity: New sensitivity value
+        """
+        if threshold is not None:
+            self.threshold = threshold
+        if min_area is not None:
+            self.min_area = min_area
+        if sensitivity is not None:
+            self.sensitivity = sensitivity
+
+
+
+def compare_images(image1_path: str, image2_path: str, 
+                  threshold: int = 30, min_area: int = 100, 
+                  sensitivity: float = 0.1) -> Dict:
+    """
+    Compare two images and detect motion.
+    
+    Args:
+        image1_path: Path to first image
+        image2_path: Path to second image
+        threshold: Pixel difference threshold
+        min_area: Minimum area of motion to detect
+        sensitivity: Motion sensitivity
+        
+    Returns:
+        Motion detection result
+    """
+    # Load images
+    frame1 = cv2.imread(image1_path)
+    frame2 = cv2.imread(image2_path)
+    
+    if frame1 is None or frame2 is None:
+        raise ValueError("Could not load one or both images")
+    
+    # Initialize detector
+    detector = MotionDetector(threshold, min_area, sensitivity)
+    detector.initialize(frame1)
+    
+    # Detect motion
+    return detector.detect_motion(frame2)
+
+
+def process_image_sequence(image_paths: List[str], 
+                          threshold: int = 30, min_area: int = 100, 
+                          sensitivity: float = 0.1) -> List[Dict]:
+    """
+    Process a sequence of images for motion detection.
+    
+    Args:
+        image_paths: List of image file paths
+        threshold: Pixel difference threshold
+        min_area: Minimum area of motion to detect
+        sensitivity: Motion sensitivity
+        
+    Returns:
+        List of motion detection results
+    """
+    if not image_paths:
+        return []
+    
+    detector = MotionDetector(threshold, min_area, sensitivity)
+    results = []
+    
+    # Load and process first image
+    first_frame = cv2.imread(image_paths[0])
+    if first_frame is None:
+        raise ValueError(f"Could not load image: {image_paths[0]}")
+    
+    detector.initialize(first_frame)
+    
+    # Process remaining images
+    for i, image_path in enumerate(image_paths[1:], 1):
+        frame = cv2.imread(image_path)
+        if frame is None:
+            print(f"Warning: Could not load image {image_path}")
+            continue
+            
+        result = detector.detect_motion(frame)
+        result['frame_index'] = i
+        result['timestamp'] = datetime.now().isoformat()
+        result['image_path'] = image_path
+        results.append(result)
+    
+    return results
+
+
+def visualize_motion(frame: np.ndarray, result: Dict, 
+                    show_regions: bool = True, 
+                    show_mask: bool = False) -> np.ndarray:
+    """
+    Visualize motion detection results on the frame.
+    
+    Args:
+        frame: Input frame
+        result: Motion detection result
+        show_regions: Whether to draw bounding boxes around motion regions
+        show_mask: Whether to overlay motion mask
+        
+    Returns:
+        Frame with motion visualization
+    """
+    output_frame = frame.copy()
+    
+    if show_mask and 'motion_mask' in result:
+        # Create colored motion mask
+        mask_colored = cv2.cvtColor(result['motion_mask'], cv2.COLOR_GRAY2BGR)
+        mask_colored[result['motion_mask'] > 0] = [0, 0, 255]  # Red for motion
+        output_frame = cv2.addWeighted(output_frame, 0.7, mask_colored, 0.3, 0)
+    
+    if show_regions:
+        for region in result['regions']:
+            bbox = region['bounding_box']
+            center = region['center']
+            
+            # Draw bounding box
+            cv2.rectangle(output_frame, 
+                         (bbox['x'], bbox['y']), 
+                         (bbox['x'] + bbox['width'], bbox['y'] + bbox['height']), 
+                         (0, 255, 0), 2)
+            
+            # Draw center point
+            cv2.circle(output_frame, (center['x'], center['y']), 3, (255, 0, 0), -1)
+            
+            # Add area label
+            cv2.putText(output_frame, f"{region['area']}", 
+                       (bbox['x'], bbox['y'] - 10), 
+                       cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
+    
+    # Add motion status
+    status = "MOTION DETECTED" if result['motion'] else "NO MOTION"
+    color = (0, 255, 0) if result['motion'] else (0, 0, 255)
+    cv2.putText(output_frame, status, (10, 30), 
+                cv2.FONT_HERSHEY_SIMPLEX, 1, color, 2)
+    
+    # Add confidence
+    confidence_text = f"Confidence: {result['confidence']:.2f}"
+    cv2.putText(output_frame, confidence_text, (10, 60), 
+                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+    
+    return output_frame
+
+
+""" def main():
+    parser = argparse.ArgumentParser(description='Motion Detection Tool')
+    parser.add_argument('--image1', required=True, help='Path to first image')
+    parser.add_argument('--image2', required=True, help='Path to second image')
+    parser.add_argument('--threshold', type=int, default=30, help='Pixel difference threshold')
+    parser.add_argument('--min-area', type=int, default=100, help='Minimum motion area')
+    parser.add_argument('--sensitivity', type=float, default=0.1, help='Motion sensitivity')
+    parser.add_argument('--output', help='Output image path for visualization')
+    parser.add_argument('--show-mask', action='store_true', help='Show motion mask overlay')
+    
+    args = parser.parse_args()
+    
+    try:
+        # Compare images
+        result = compare_images(args.image1, args.image2, 
+                              args.threshold, args.min_area, args.sensitivity)
+        
+        # Print results
+        print("Motion Detection Results:")
+        print(f"Motion detected: {result['motion']}")
+        print(f"Confidence: {result['confidence']:.3f}")
+        print(f"Total motion pixels: {result['total_motion_pixels']}")
+        print(f"Number of regions: {len(result['regions'])}")
+        
+        if result['regions']:
+            print("\nMotion Regions:")
+            for i, region in enumerate(result['regions']):
+                print(f"  Region {i+1}:")
+                print(f"    Area: {region['area']} pixels")
+                print(f"    Center: ({region['center']['x']}, {region['center']['y']})")
+                print(f"    Bounding box: {region['bounding_box']}")
+        
+        # Create visualization if output is specified
+        if args.output:
+            frame2 = cv2.imread(args.image2)
+            if frame2 is not None:
+                output_frame = visualize_motion(frame2, result, show_mask=args.show_mask)
+                cv2.imwrite(args.output, output_frame)
+                print(f"\nVisualization saved to: {args.output}")
+        
+    except Exception as e:
+        print(f"Error: {e}")
+        return 1
+    
+    return 0
+
+
+if __name__ == "__main__":
+    exit(main())
+ """
+
+def load_image_from_url(url):
+    response = requests.get(url)
+    if response.status_code == 200:
+        return Image.open(BytesIO(response.content)).convert("RGB")
+    else:
+        raise Exception(f"Failed to download image. Status code: {response.status_code}")
+
+def detect_objects(image):
+    inputs = detector_processor(images=image, return_tensors="pt")
+    outputs = detector_model(**inputs)
+    target_sizes = [image.size[::-1]]  # Convert to list of tuples
+    results = detector_processor.post_process_object_detection(outputs, target_sizes=target_sizes, threshold=0.9)[0]
+    return results
+
+def draw_bounding_boxes(image, results):
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.load_default()
+
+    for score, label, box in zip(results["scores"], results["labels"], results["boxes"]):
+        xmin, ymin, xmax, ymax = box.tolist()
+        label_text = f"{detector_model.config.id2label[label.item()]} ({score:.2f})"
+
+        # Use textbbox if available, fallback to estimate
+        try:
+            text_bbox = draw.textbbox((xmin, ymin), label_text, font=font)
+            text_width = text_bbox[2] - text_bbox[0]
+            text_height = text_bbox[3] - text_bbox[1]
+        except AttributeError:
+            # Use font.getbbox() as fallback for older Pillow versions
+            bbox = font.getbbox(label_text)
+            text_width = bbox[2] - bbox[0]
+            text_height = bbox[3] - bbox[1]
+
+        # Draw bounding box
+        draw.rectangle(((xmin, ymin), (xmax, ymax)), outline="red", width=3)
+
+        # Draw label background
+        draw.rectangle([(xmin, ymin - text_height), (xmin + text_width, ymin)], fill="red")
+        draw.text((xmin, ymin - text_height), label_text, fill="white", font=font)
+        print("label_text:" + label_text)
+
+    return image
+
+
+def send_notification():
+    url = "https://api.pushalert.co/rest/v1/send"
+    headers = {
+        'Authorization': 'api_key=4a8bfe292977cb681c8fcd9f9d4f567d'
+    }
+    data = {
+        "title": "Movement detected in backyard",
+        "message": "Dog detected moving in backyard",
+        "icon": "https://hubble.jbirmingham.linkpc.net/dogdetector/dog.png",
+        "url": "https://hubble.jbirmingham.linkpc.net/dogdetector"
+    }
+    response = requests.post(url, data=data, headers=headers)
+    print("Sending notification - " + str(response) + " " + str(response.content))
+
+
+""" def process_email_picture(img_data):
+    orig_image = Image.open(BytesIO(img_data)).convert("RGB")
+    
+    width, height = orig_image.size
+    left = width * 0.10
+    top = height * 0.70
+    right = width * 0.70
+    bottom = height
+    image = orig_image.crop((left, top, right, bottom)) 
+
+    inputs = processor(images=image, return_tensors="pt")
+    with torch.no_grad():
+        outputs = model(**inputs)
+
+    target_sizes = torch.tensor([image.size[::-1]])
+    results_raw = processor.post_process_object_detection(outputs, target_sizes=target_sizes, threshold=0.5)[0]
+
+    contains_dog = False
+    for score, label, box in zip(results_raw["scores"], results_raw["labels"], results_raw["boxes"]):
+        label_text = model.config.id2label[label.item()].lower()
+        print("prediction: " + label_text)
+        if "dog" in label_text or "cat" in label_text:
+            contains_dog = True
+            send_notification()
+            break
+    
+    return contains_dog, image
+ """
+
+def get_last_seen(contains_dog):
+    last_seen = last_detection_time
+
+    if contains_dog == False:
+        #Load the previous value
+        if os.path.exists(json_filename):
+            with open(json_filename, 'r') as f:
+                prev_file = json.load(f)
+                last_seen = prev_file[0]['last_seen']
+
+    return last_seen
+
+def save_json_file(image, contains_dog):
+    filename = f"/opt/dogdetector/image_capture.jpg"
+    image.save(filename)
+
+    results.append({
+        "last_detection_time": last_detection_time,
+        "contains_dog": contains_dog,
+        "image_file": filename,
+        "last_seen" : get_last_seen(contains_dog)
+    })
+
+    with open(json_filename, 'w') as f:
+        json.dump(results, f, indent=2)
+
+""" def process_email(raw_email):
+
+    # Store the contents of the email for later debugging
+    with open("/opt/dogdetector/tests/" + last_detection_time + "-saved_email.eml", 'wb') as f:
+        f.write(raw_email)
+
+    message = email.message_from_bytes(raw_email)
+
+    for part in message.walk():
+        if part.get_content_maintype() == 'multipart':
+            continue
+        if part.get('Content-Disposition') is None:
+            continue
+
+        content_type = part.get_content_type()
+        if content_type.startswith("image"):
+            img_data = part.get_payload(decode=True)
+            contains_dog, image = process_email_picture(img_data)
+            save_json_file(image, contains_dog)
+            print(f"Processed image: contains_dog={contains_dog}") """
+
+
+""" if __name__ == "__main__":
+    process_email(bytearray(sys.stdin.read(), 'utf-8'))
+ """
+
+if __name__ == "__main__":
+    image_url = 'http://192.168.0.2/dogdetector/still_proxy/'
+    
+    # Create motion detector instance
+    motion_detector = MotionDetector()
+
+    while True:
+        image1 = load_image_from_url(image_url)
+        time.sleep(0.5)
+        image2 = load_image_from_url(image_url)
+        time.sleep(0.5)
+        image3 = load_image_from_url(image_url)
+        time.sleep(0.5)
+        image4 = load_image_from_url(image_url)
+        time.sleep(0.5)
+        
+        # Convert PIL images to numpy arrays for motion detection
+        img1_array = np.array(image1)
+        img2_array = np.array(image2)
+        img3_array = np.array(image3)
+        img4_array = np.array(image4)
+        
+        # Initialize with first image and detect motion with subsequent images
+        motion_detector.initialize(img1_array)
+        motion_result1 = motion_detector.detect_motion(img2_array)
+        motion_result2 = motion_detector.detect_motion(img3_array)
+        motion_result3 = motion_detector.detect_motion(img4_array)
+        
+        # Check if any motion was detected
+        if motion_result1['motion'] or motion_result2['motion'] or motion_result3['motion']:
+            send_notification()
+            results = detect_objects(image4)
+            save_json_file(image4, len(results) > 0)
+    image_with_boxes = draw_bounding_boxes(image, results)
+    # Show image with bounding boxes
+    image_with_boxes.show()
+    # Optional: Save the image
+    # image_with_boxes.save("output.jpg")
